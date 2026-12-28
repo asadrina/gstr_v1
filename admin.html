@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Dashboard - Uploaded CSVs</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 720px;
+      margin: 50px auto;
+      padding: 20px;
+      background: #f9fafb;
+      color: #111827;
+    }
+    .card {
+      background: white;
+      padding: 24px;
+      border-radius: 10px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    .nav-group {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .btn {
+      border: none;
+      padding: 7px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+      text-decoration: none;
+      display: inline-block;
+    }
+    .btn-secondary {
+      background: #e5e7eb;
+      color: #111827;
+    }
+    .btn-secondary:hover {
+      background: #d1d5db;
+    }
+    .btn-logout {
+      background: #ef4444;
+      color: white;
+    }
+    .btn-logout:hover {
+      background: #dc2626;
+    }
+    .btn-download {
+      background: #2563eb;
+      color: white;
+    }
+    .btn-download:hover {
+      background: #1d4ed8;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+    }
+    th, td {
+      text-align: left;
+      padding: 12px;
+      border-bottom: 1px solid #e5e7eb;
+      font-size: 14px;
+    }
+    th {
+      background: #f3f4f6;
+      font-weight: 600;
+    }
+    #status {
+      font-size: 14px;
+      color: #4b5563;
+    }
+  </style>
+</head>
+<body>
+  <script>
+    // Strict Admin-Only Guard
+    const currentUser = sessionStorage.getItem('loggedInUser');
+    if (currentUser !== 'admin') {
+      alert('Access Denied: Admins only.');
+      window.location.href = currentUser ? 'upload.html' : 'index.html';
+    }
+  </script>
+
+  <div class="card">
+    <div class="header">
+      <div>
+        <h2 style="margin: 0;">Admin File Manager</h2>
+        <span style="font-size: 13px; color: #6b7280;">Logged in as: <strong>admin</strong></span>
+      </div>
+      <div class="nav-group">
+        <a href="upload.html" class="btn btn-secondary">Upload Page</a>
+        <button class="btn btn-logout" onclick="logout()">Logout</button>
+      </div>
+    </div>
+
+    <p id="status">Loading files...</p>
+
+    <table id="filesTable" style="display: none;">
+      <thead>
+        <tr>
+          <th>File Name</th>
+          <th>Uploaded (IST)</th>
+          <th>Size</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="filesBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://bixbopgazfzsktcvolol.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_lyPdmaVfhYuXzVn87I2CJA_GdEL7pl4';
+    const BUCKET_NAME = 'csv_bucket_v1';
+
+    const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    function logout() {
+      sessionStorage.removeItem('loggedInUser');
+      window.location.href = 'index.html';
+    }
+
+    function formatIST(isoString) {
+      if (!isoString) return '-';
+      return new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true
+      }).format(new Date(isoString));
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes) return '0 B';
+      const k = 1024;
+      const sizes = ['B', 'KB', 'MB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+    }
+
+    async function loadFiles() {
+      const status = document.getElementById('status');
+      const table = document.getElementById('filesTable');
+      const tbody = document.getElementById('filesBody');
+
+      // Fetch files sorted newest first
+      const { data, error } = await supabaseClient.storage
+        .from(BUCKET_NAME)
+        .list('', {
+          limit: 100,
+          offset: 0,
+          sortBy: { column: 'created_at', order: 'desc' }
+        });
+
+      if (error) {
+        status.textContent = `Error loading files: ${error.message}`;
+        status.style.color = '#dc2626';
+        return;
+      }
+
+      // Filter out Supabase's internal placeholder file if present
+      const csvFiles = data.filter(file => file.name !== '.emptyFolderPlaceholder');
+
+      if (csvFiles.length === 0) {
+        status.textContent = 'No CSV files uploaded yet.';
+        return;
+      }
+
+      status.style.display = 'none';
+      table.style.display = 'table';
+      tbody.innerHTML = '';
+
+      csvFiles.forEach(file => {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td><strong>${file.name}</strong></td>
+          <td>${formatIST(file.created_at)}</td>
+          <td>${formatBytes(file.metadata?.size)}</td>
+          <td>
+            <button class="btn btn-download" onclick="downloadFile('${file.name}')">Download</button>
+          </td>
+        `;
+        tbody.appendChild(row);
+      });
+    }
+
+    async function downloadFile(fileName) {
+      const { data, error } = await supabaseClient.storage
+        .from(BUCKET_NAME)
+        .download(fileName);
+
+      if (error) {
+        alert(`Download failed: ${error.message}`);
+        return;
+      }
+
+      // Trigger browser download from Blob
+      const url = URL.createObjectURL(data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    // Load file list on page open
+    loadFiles();
+  </script>
+</body>
+</html>

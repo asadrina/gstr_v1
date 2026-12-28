@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSV Uploader to Supabase</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 480px;
+      margin: 60px auto;
+      padding: 20px;
+      background: #f9fafb;
+      color: #111827;
+    }
+    .card {
+      background: white;
+      padding: 24px;
+      border-radius: 10px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    .user-info {
+      font-size: 14px;
+      color: #4b5563;
+    }
+    .logout-btn {
+      background: #ef4444;
+      color: white;
+      border: none;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+      width: auto;
+    }
+    .logout-btn:hover {
+      background: #dc2626;
+    }
+    input[type="file"] {
+      display: block;
+      margin: 16px 0;
+      width: 100%;
+    }
+    .upload-btn {
+      background: #10b981;
+      color: white;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 16px;
+      width: 100%;
+    }
+    .upload-btn:disabled {
+      background: #9ca3af;
+      cursor: not-allowed;
+    }
+    #status {
+      margin-top: 14px;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <script>
+    // Redirect to login page if not logged in
+    const currentUser = sessionStorage.getItem('loggedInUser');
+    if (!currentUser) {
+      window.location.href = 'index.html'; // Change to 'login.html' if you didn't rename it
+    }
+  </script>
+
+  <div class="card">
+    <div class="header">
+      <span class="user-info">Logged in as: <strong id="displayUser"></strong></span>
+      <button class="logout-btn" onclick="logout()">Logout</button>
+	  <a id="adminLink" href="admin.html" style="display: none; background: #2563eb; color: white; padding: 6px 12px; border-radius: 6px; text-decoration: none; font-size: 13px;">Admin Panel</a>
+    </div>
+
+    <h2>Upload CSV File</h2>
+    <input type="file" id="csvFile" accept=".csv" />
+    <button class="upload-btn" id="uploadBtn" onclick="uploadCSV()">Upload to Supabase</button>
+    <p id="status"></p>
+  </div>
+
+  <script>
+  
+    document.getElementById('displayUser').textContent = currentUser;
+	
+	if (currentUser === 'admin') {
+  document.getElementById('adminLink').style.display = 'inline-block';
+}
+
+
+    const SUPABASE_URL = 'https://bixbopgazfzsktcvolol.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_lyPdmaVfhYuXzVn87I2CJA_GdEL7pl4';
+    const BUCKET_NAME = 'csv_bucket_v1';
+
+    const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    function logout() {
+      sessionStorage.removeItem('loggedInUser');
+      window.location.href = 'index.html'; // Change to 'login.html' if you didn't rename it
+    }
+
+    async function uploadCSV() {
+      const fileInput = document.getElementById('csvFile');
+      const status = document.getElementById('status');
+      const btn = document.getElementById('uploadBtn');
+
+      if (!fileInput.files.length) {
+        status.textContent = 'Please select a CSV file first.';
+        status.style.color = '#dc2626';
+        return;
+      }
+
+      const file = fileInput.files[0];
+      if (!file.name.endsWith('.csv')) {
+        status.textContent = 'Only .csv files are allowed.';
+        status.style.color = '#dc2626';
+        return;
+      }
+
+      btn.disabled = true;
+      status.textContent = 'Uploading...';
+      status.style.color = '#374151';
+
+      // Format filename as ddmmyyyy-HHMMSS.csv strictly in IST
+      const now = new Date();
+      const istParts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).formatToParts(now);
+
+      const getPart = (type) => istParts.find((p) => p.type === type).value;
+      const dateStr = `${getPart('day')}${getPart('month')}${getPart('year')}`;
+      const timeStr = `${getPart('hour')}${getPart('minute')}${getPart('second')}`;
+
+      const fileName = `${dateStr}-${timeStr}.csv`;
+
+      const { data, error } = await supabaseClient.storage
+        .from(BUCKET_NAME)
+        .upload(fileName, file, {
+          contentType: 'text/csv',
+          upsert: false
+        });
+
+      btn.disabled = false;
+
+      if (error) {
+        status.textContent = `Upload failed: ${error.message}`;
+        status.style.color = '#dc2626';
+      } else {
+        status.textContent = `Success! Uploaded as ${data.path}`;
+        status.style.color = '#059669';
+        fileInput.value = '';
+      }
+    }
+  </script>
+</body>
+</html>

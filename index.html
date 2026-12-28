@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Login - CSV Uploader</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 400px;
+      margin: 80px auto;
+      padding: 20px;
+      background: #f9fafb;
+      color: #111827;
+    }
+    .card {
+      background: white;
+      padding: 28px;
+      border-radius: 10px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+    }
+    label {
+      display: block;
+      font-size: 14px;
+      font-weight: 500;
+      margin-bottom: 6px;
+    }
+    input {
+      width: 100%;
+      padding: 10px;
+      margin-bottom: 16px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      box-sizing: border-box;
+      font-size: 15px;
+    }
+    button {
+      background: #2563eb;
+      color: white;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 16px;
+      width: 100%;
+    }
+    button:disabled {
+      background: #9ca3af;
+      cursor: not-allowed;
+    }
+    #errorMsg {
+      margin-top: 14px;
+      font-size: 14px;
+      color: #dc2626;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Sign In</h2>
+    <form id="loginForm" onsubmit="handleLogin(event)">
+      <label for="username">Username</label>
+      <input type="text" id="username" required autocomplete="username" />
+
+      <label for="password">Password</label>
+      <input type="password" id="password" required autocomplete="current-password" />
+
+      <button type="submit" id="loginBtn">Log In</button>
+    </form>
+    <p id="errorMsg"></p>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://bixbopgazfzsktcvolol.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_lyPdmaVfhYuXzVn87I2CJA_GdEL7pl4';
+    const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    async function handleLogin(event) {
+      event.preventDefault();
+      const username = document.getElementById('username').value.trim();
+      const password = document.getElementById('password').value;
+      const errorMsg = document.getElementById('errorMsg');
+      const btn = document.getElementById('loginBtn');
+
+      btn.disabled = true;
+      errorMsg.textContent = '';
+
+      const { data, error } = await supabaseClient.rpc('verify_user_login', {
+        p_username: username,
+        p_password: password
+      });
+
+      btn.disabled = false;
+
+      if (error) {
+        errorMsg.textContent = `Error: ${error.message}`;
+        return;
+      }
+
+      if (data.success) {
+        sessionStorage.setItem('loggedInUser', data.user_name);
+        window.location.href = 'upload.html';
+      } else {
+        errorMsg.textContent = data.message;
+      }
+    }
+  </script>
+</body>
+</html>
