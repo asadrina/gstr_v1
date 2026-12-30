@@ -99,7 +99,9 @@
       }
 
       if (data.success) {
+		console.log(data);
         sessionStorage.setItem('loggedInUser', data.user_name);
+		    sessionStorage.setItem('userId', data.user_id);
         window.location.href = 'upload.html';
       } else {
         errorMsg.textContent = data.message;
