@@ -8,7 +8,7 @@
   <style>
     body {
       font-family: system-ui, -apple-system, sans-serif;
-      max-width: 720px;
+      max-width: 820px;
       margin: 50px auto;
       padding: 20px;
       background: #f9fafb;
@@ -24,7 +24,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 20px;
+      margin-bottom: 16px;
       padding-bottom: 12px;
       border-bottom: 1px solid #e5e7eb;
     }
@@ -63,10 +63,54 @@
     .btn-download:hover {
       background: #1d4ed8;
     }
+
+    /* Filter Tabs */
+    .filter-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: #f3f4f6;
+      color: #4b5563;
+      border: 1px solid #e5e7eb;
+      padding: 6px 14px;
+      border-radius: 9999px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover {
+      background: #e5e7eb;
+      color: #111827;
+    }
+    .tab-btn.active {
+      background: #111827;
+      color: #ffffff;
+      border-color: #111827;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .badge-er {
+      background: #dbeafe;
+      color: #1e40af;
+    }
+    .badge-cr {
+      background: #fef3c7;
+      color: #92400e;
+    }
     table {
       width: 100%;
       border-collapse: collapse;
-      margin-top: 12px;
+      margin-top: 8px;
     }
     th, td {
       text-align: left;
@@ -106,12 +150,20 @@
       </div>
     </div>
 
+    <!-- Bucket Filter Tabs -->
+    <div id="filterTabs" class="filter-tabs" style="display: none;">
+      <button class="tab-btn active" data-bucket="ALL" onclick="setFilter('ALL')">All (<span id="count-ALL">0</span>)</button>
+      <button class="tab-btn" data-bucket="csv_bucket_v1" onclick="setFilter('csv_bucket_v1')">csv_bucket_v1 (<span id="count-csv_bucket_v1">0</span>)</button>
+      <button class="tab-btn" data-bucket="creative_bucket" onclick="setFilter('creative_bucket')">creative_bucket (<span id="count-creative_bucket">0</span>)</button>
+    </div>
+
     <p id="status">Loading files...</p>
 
     <table id="filesTable" style="display: none;">
       <thead>
         <tr>
           <th>File Name</th>
+          <th>Client</th>
           <th>Uploaded (IST)</th>
           <th>Size</th>
           <th>Action</th>
@@ -124,12 +176,16 @@
   <script>
     const SUPABASE_URL = 'https://bixbopgazfzsktcvolol.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_lyPdmaVfhYuXzVn87I2CJA_GdEL7pl4';
-    const BUCKET_NAME = 'csv_bucket_v1';
+    const BUCKETS = ['csv_bucket_v1', 'creative_bucket'];
 
     const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+    let allFilesCache = [];
+    let currentFilter = 'ALL';
+
     function logout() {
       sessionStorage.removeItem('loggedInUser');
+      sessionStorage.removeItem('userId');
       window.location.href = 'index.html';
     }
 
@@ -155,31 +211,30 @@
       return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
     }
 
-    async function loadFiles() {
+    function setFilter(bucket) {
+      currentFilter = bucket;
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.bucket === bucket);
+      });
+      renderFiles();
+    }
+
+    function renderFiles() {
       const status = document.getElementById('status');
       const table = document.getElementById('filesTable');
       const tbody = document.getElementById('filesBody');
 
-      // Fetch files sorted newest first
-      const { data, error } = await supabaseClient.storage
-        .from(BUCKET_NAME)
-        .list('', {
-          limit: 100,
-          offset: 0,
-          sortBy: { column: 'created_at', order: 'desc' }
-        });
+      const filtered = currentFilter === 'ALL'
+        ? allFilesCache
+        : allFilesCache.filter((file) => file.bucketName === currentFilter);
 
-      if (error) {
-        status.textContent = `Error loading files: ${error.message}`;
-        status.style.color = '#dc2626';
-        return;
-      }
-
-      // Filter out Supabase's internal placeholder file if present
-      const csvFiles = data.filter(file => file.name !== '.emptyFolderPlaceholder');
-
-      if (csvFiles.length === 0) {
-        status.textContent = 'No CSV files uploaded yet.';
+      if (filtered.length === 0) {
+        table.style.display = 'none';
+        status.style.display = 'block';
+        status.style.color = '#4b5563';
+        status.textContent = currentFilter === 'ALL'
+          ? 'No CSV files uploaded yet in either bucket.'
+          : `No CSV files found in ${currentFilter}.`;
         return;
       }
 
@@ -187,31 +242,81 @@
       table.style.display = 'table';
       tbody.innerHTML = '';
 
-      csvFiles.forEach(file => {
+      filtered.forEach((file) => {
+        const badgeClass = file.bucketName === 'csv_bucket_v1' ? 'badge-er' : 'badge-cr';
         const row = document.createElement('tr');
         row.innerHTML = `
           <td><strong>${file.name}</strong></td>
+          <td><span class="badge ${badgeClass}">${file.bucketName}</span></td>
           <td>${formatIST(file.created_at)}</td>
           <td>${formatBytes(file.metadata?.size)}</td>
           <td>
-            <button class="btn btn-download" onclick="downloadFile('${file.name}')">Download</button>
+            <button class="btn btn-download" onclick="downloadFile('${file.bucketName}', '${file.name}')">Download</button>
           </td>
         `;
         tbody.appendChild(row);
       });
     }
 
-    async function downloadFile(fileName) {
-      const { data, error } = await supabaseClient.storage
-        .from(BUCKET_NAME)
-        .download(fileName);
+    async function loadFiles() {
+      const status = document.getElementById('status');
+      const filterTabs = document.getElementById('filterTabs');
 
-      if (error) {
-        alert(`Download failed: ${error.message}`);
+      const responses = await Promise.all(
+        BUCKETS.map(async (bucketName) => {
+          const { data, error } = await supabaseClient.storage
+            .from(bucketName)
+            .list('', {
+              limit: 100,
+              offset: 0,
+              sortBy: { column: 'created_at', order: 'desc' }
+            });
+          return { bucketName, data, error };
+        })
+      );
+
+      const failed = responses.filter((r) => r.error);
+      if (failed.length === BUCKETS.length) {
+        status.textContent = `Error loading files: ${failed[0].error.message}`;
+        status.style.color = '#dc2626';
         return;
       }
 
-      // Trigger browser download from Blob
+      let combined = [];
+      responses.forEach(({ bucketName, data, error }) => {
+        if (!error && data) {
+          const valid = data
+            .filter((file) => file.name !== '.emptyFolderPlaceholder')
+            .map((file) => ({ ...file, bucketName }));
+          combined = combined.concat(valid);
+        }
+      });
+
+      // Sort combined list newest first
+      combined.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      allFilesCache = combined;
+
+      // Update tab counters
+      document.getElementById('count-ALL').textContent = combined.length;
+      BUCKETS.forEach((bucketName) => {
+        const count = combined.filter((f) => f.bucketName === bucketName).length;
+        document.getElementById(`count-${bucketName}`).textContent = count;
+      });
+
+      filterTabs.style.display = 'flex';
+      renderFiles();
+    }
+
+    async function downloadFile(bucketName, fileName) {
+      const { data, error } = await supabaseClient.storage
+        .from(bucketName)
+        .download(fileName);
+
+      if (error) {
+        alert(`Download failed from ${bucketName}: ${error.message}`);
+        return;
+      }
+
       const url = URL.createObjectURL(data);
       const a = document.createElement('a');
       a.href = url;
