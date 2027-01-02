@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CSV Uploader to Supabase</title>
+  <title>Invoice Uploader</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- PapaParse for accurate CSV parsing (handles commas inside quoted numbers) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.7.2/papaparse.min.js" integrity="sha512-oqBQzsLzIPxIrktDnmlVCa6HDaKx1Yh9ep9ZB0BAAIjIV7+zeeFi1iXE4GmfPZ5v854xlHlN74cBfJdAuxSj+Q==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
@@ -252,7 +252,7 @@
         </label>
 
         <div class="fullscreen-actions">
-          <button class="upload-btn" id="uploadBtn" onclick="uploadCSV()" disabled>Confirm & Upload to Supabase</button>
+          <button class="upload-btn" id="uploadBtn" onclick="uploadCSV()" disabled>Confirm & Upload</button>
           <button class="cancel-btn" type="button" onclick="resetPreview()">Cancel</button>
         </div>
       </div>
