@@ -3,14 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Invoice Uploader</title>
+  <title>GST Invoice Uploader</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <!-- PapaParse for accurate CSV parsing (handles commas inside quoted numbers) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.7.2/papaparse.min.js" integrity="sha512-oqBQzsLzIPxIrktDnmlVCa6HDaKx1Yh9ep9ZB0BAAIjIV7+zeeFi1iXE4GmfPZ5v854xlHlN74cBfJdAuxSj+Q==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <!-- SheetJS for reading .xlsx and .xls Excel files -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <style>
     body {
       font-family: system-ui, -apple-system, sans-serif;
-      max-width: 900px;
+      max-width: 960px;
       margin: 60px auto;
       padding: 20px;
       background: #f9fafb;
@@ -86,6 +87,53 @@
     #status {
       margin-top: 14px;
       font-size: 14px;
+    }
+
+    /* Validation Report Banner */
+    .validation-banner {
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      font-size: 13.5px;
+      border: 1px solid transparent;
+    }
+    .validation-banner.pass {
+      background: #ecfdf5;
+      border-color: #a7f3d0;
+      color: #065f46;
+    }
+    .validation-banner.warn {
+      background: #fffbeb;
+      border-color: #fde68a;
+      color: #92400e;
+    }
+    .validation-banner.error {
+      background: #fef2f2;
+      border-color: #fecaca;
+      color: #991b1b;
+    }
+    .validation-title {
+      font-weight: 700;
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .validation-summary {
+      font-size: 12.5px;
+      font-weight: 500;
+      opacity: 0.9;
+    }
+    .validation-list {
+      margin: 6px 0 0 18px;
+      padding: 0;
+      max-height: 140px;
+      overflow-y: auto;
+    }
+    .validation-list li {
+      margin-bottom: 3px;
     }
 
     /* Preview Table & Confirmation Styles */
@@ -194,6 +242,14 @@
     tr:nth-child(even) td {
       background: #f9fafb;
     }
+    tr.row-error td {
+      background: #fee2e2 !important;
+      color: #991b1b;
+    }
+    tr.row-warn td {
+      background: #fef3c7 !important;
+      color: #92400e;
+    }
     .confirm-box {
       display: flex;
       align-items: center;
@@ -208,11 +264,13 @@
       height: 16px;
       cursor: pointer;
     }
+    .confirm-box input[type="checkbox"]:disabled {
+      cursor: not-allowed;
+    }
   </style>
 </head>
 <body>
   <script>
-    // Redirect to login page if not logged in
     const currentUser = sessionStorage.getItem('loggedInUser');
     if (!currentUser) {
       window.location.href = 'index.html';
@@ -228,14 +286,23 @@
       </div>
     </div>
 
-    <h2>Upload CSV File</h2>
-    <input type="file" id="csvFile" accept=".csv" />
+    <h2>Upload Invoice File (.csv, .xlsx, .xls)</h2>
+    <input type="file" id="csvFile" accept=".csv,.xlsx,.xls" />
 
     <!-- Review & Confirm Section -->
     <div id="reviewSection" class="hidden">
       <div class="review-header">
-        <h3>Review CSV Data (<span id="rowCount">0</span> rows)</h3>
+        <h3>Review Invoice Data (<span id="rowCount">0</span> invoices)</h3>
         <button type="button" class="maximize-btn" id="maximizeBtn" onclick="toggleFullscreen()">⛶ Maximize</button>
+      </div>
+
+      <!-- Live GST Validation Report Banner -->
+      <div id="validationBanner" class="validation-banner hidden">
+        <div class="validation-title">
+          <span id="validationHeadline"></span>
+          <span id="validationStats" class="validation-summary"></span>
+        </div>
+        <ul id="validationList" class="validation-list"></ul>
       </div>
 
       <div class="table-wrapper">
@@ -248,7 +315,7 @@
       <div class="fullscreen-footer">
         <label class="confirm-box">
           <input type="checkbox" id="confirmCheck" />
-          <span>I have reviewed the data above and confirm it is ready to upload.</span>
+          <span id="confirmLabel">I have reviewed the data above and confirm it is ready to upload.</span>
         </label>
 
         <div class="fullscreen-actions">
@@ -270,37 +337,39 @@
 
     const SUPABASE_URL = 'https://bixbopgazfzsktcvolol.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_lyPdmaVfhYuXzVn87I2CJA_GdEL7pl4';
-    const BUCKET_NAME = 'csv_bucket_v1';
 
     const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
     const fileInput = document.getElementById('csvFile');
     const reviewSection = document.getElementById('reviewSection');
     const maximizeBtn = document.getElementById('maximizeBtn');
+    const validationBanner = document.getElementById('validationBanner');
+    const validationHeadline = document.getElementById('validationHeadline');
+    const validationStats = document.getElementById('validationStats');
+    const validationList = document.getElementById('validationList');
     const previewHead = document.getElementById('previewHead');
     const previewBody = document.getElementById('previewBody');
     const rowCount = document.getElementById('rowCount');
     const confirmCheck = document.getElementById('confirmCheck');
+    const confirmLabel = document.getElementById('confirmLabel');
     const uploadBtn = document.getElementById('uploadBtn');
     const statusEl = document.getElementById('status');
-	
-	function getTargetBucket() {
+
+    let normalizedCsvBlob = null; // Stores clean CSV output even when an .xlsx is uploaded
+
+    function getTargetBucket() {
       const userId = sessionStorage.getItem('userId');
-      if (userId === 'er') {
-        return 'csv_bucket_v1';
-      } else if (userId === 'cr') {
-        return 'creative_bucket';
-      }
+      if (userId === 'er') return 'csv_bucket_v1';
+      if (userId === 'cr') return 'creative_bucket';
       return null;
     }
 
     function logout() {
       sessionStorage.removeItem('loggedInUser');
-	  sessionStorage.removeItem('userId');
+      sessionStorage.removeItem('userId');
       window.location.href = 'index.html';
     }
 
-    // Toggle full-screen preview
     function toggleFullscreen(forceExit = false) {
       const isFullscreen = forceExit
         ? false
@@ -314,26 +383,52 @@
       maximizeBtn.textContent = isFullscreen ? '✕ Exit Full Screen' : '⛶ Maximize';
     }
 
-    // Allow pressing Escape key to exit full-screen mode
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && reviewSection.classList.contains('fullscreen')) {
         toggleFullscreen(true);
       }
     });
 
-    // Parse CSV and render preview table when a file is selected
-    fileInput.addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      statusEl.textContent = '';
+    // Parse either .csv via PapaParse or .xlsx/.xls via SheetJS
+    async function parseSpreadsheetFile(file) {
+      const lowerName = file.name.toLowerCase();
 
-      if (!file) {
-        resetPreview();
-        return;
+      if (lowerName.endsWith('.csv')) {
+        return new Promise((resolve, reject) => {
+          Papa.parse(file, {
+            skipEmptyLines: true,
+            complete: (results) => resolve(results.data),
+            error: (err) => reject(err)
+          });
+        });
       }
 
-      if (!file.name.toLowerCase().endsWith('.csv')) {
-        statusEl.textContent = 'Only .csv files are allowed.';
-        statusEl.style.color = '#dc2626';
+      if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
+        const buffer = await file.arrayBuffer();
+        const workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
+        const firstSheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[firstSheetName];
+
+        // raw: false preserves formatted dates/strings as displayed in Excel
+        const rows = XLSX.utils.sheet_to_json(worksheet, {
+          header: 1,
+          defval: '',
+          raw: false
+        });
+
+        // Remove completely blank rows
+        return rows.filter((row) => row.some((cell) => String(cell || '').trim() !== ''));
+      }
+
+      throw new Error('Unsupported file type. Please upload a .csv, .xlsx, or .xls file.');
+    }
+
+    fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      statusEl.textContent = '';
+      normalizedCsvBlob = null;
+
+      if (!file) {
         resetPreview();
         return;
       }
@@ -341,55 +436,358 @@
       confirmCheck.checked = false;
       uploadBtn.disabled = true;
 
-      Papa.parse(file, {
-        skipEmptyLines: true,
-        complete: function(results) {
-          if (!results.data || results.data.length === 0) {
-            statusEl.textContent = 'The selected CSV file is empty.';
-            statusEl.style.color = '#dc2626';
-            resetPreview();
-            return;
-          }
-
-          renderTable(results.data);
-          reviewSection.classList.remove('hidden');
-        },
-        error: function(err) {
-          statusEl.textContent = `Error reading CSV: ${err.message}`;
+      try {
+        const rawRows = await parseSpreadsheetFile(file);
+        if (!rawRows || rawRows.length === 0) {
+          statusEl.textContent = 'The selected file is empty.';
           statusEl.style.color = '#dc2626';
+          resetPreview();
+          return;
         }
-      });
+
+        const extracted = extractNormalizedTable(rawRows);
+        if (!extracted) {
+          statusEl.textContent = 'Unrecognized format: Could not find Zoho (Invoice Date, Invoice Number) or Tally (Date, Voucher No., Gross Total) headers.';
+          statusEl.style.color = '#dc2626';
+          resetPreview();
+          return;
+        }
+
+        // Convert the clean extracted table (without Tally's 9-row preamble or Grand Total) into a CSV Blob
+        const cleanCsvString = Papa.unparse([extracted.headers, ...extracted.rows]);
+        normalizedCsvBlob = new Blob([cleanCsvString], { type: 'text/csv;charset=utf-8;' });
+
+        const report = validateInvoiceRows(extracted);
+        renderValidationBanner(report);
+        renderTable(extracted, report.rowFlags);
+        reviewSection.classList.remove('hidden');
+      } catch (err) {
+        statusEl.textContent = `Error reading file: ${err.message}`;
+        statusEl.style.color = '#dc2626';
+        resetPreview();
+      }
     });
 
-    function renderTable(data) {
+    function parseAmount(val, defaultZero = false) {
+      if (val === undefined || val === null || String(val).trim() === '') {
+        return defaultZero ? 0 : NaN;
+      }
+      const n = parseFloat(String(val).replace(/,/g, '').trim());
+      return isNaN(n) ? (defaultZero ? 0 : NaN) : n;
+    }
+
+    // Detects either Zoho Books or Tally Sales Register headers anywhere in the top rows
+    function extractNormalizedTable(rawData) {
+      const tallyHeaderIdx = rawData.findIndex((row) => {
+        const lower = row.map((c) => String(c || '').trim().toLowerCase());
+        return lower.includes('date') && lower.includes('voucher no.') && lower.includes('gross total');
+      });
+
+      if (tallyHeaderIdx !== -1) {
+        const headers = rawData[tallyHeaderIdx].map((h) => String(h || '').trim());
+        const partIdx = headers.findIndex((h) => h.toLowerCase() === 'particulars');
+        const vchIdx = headers.findIndex((h) => h.toLowerCase() === 'voucher no.');
+
+        const dataRows = rawData.slice(tallyHeaderIdx + 1).filter((row) => {
+          const particulars = String(row[partIdx] || '').trim().toLowerCase();
+          const vchNo = String(row[vchIdx] || '').trim();
+          return particulars !== 'grand total' && (vchNo !== '' || particulars !== '');
+        });
+
+        return { format: 'Tally', headerLine: tallyHeaderIdx + 1, headers, rows: dataRows };
+      }
+
+      const zohoHeaderIdx = rawData.findIndex((row) => {
+        const lower = row.map((c) => String(c || '').trim().toLowerCase());
+        return lower.includes('invoice date') && lower.includes('invoice number');
+      });
+
+      if (zohoHeaderIdx !== -1) {
+        const headers = rawData[zohoHeaderIdx].map((h) => String(h || '').trim());
+        const dataRows = rawData.slice(zohoHeaderIdx + 1);
+        return { format: 'Zoho', headerLine: zohoHeaderIdx + 1, headers, rows: dataRows };
+      }
+
+      return null;
+    }
+
+    // Normalize common Excel date formats (DD-MM-YYYY, YYYY-MM-DD, DD/MM/YYYY, or D-MMM-YY)
+    function parseMonthYear(dateStr) {
+      const s = String(dateStr || '').trim();
+      const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+      if (dmy) return `${dmy[2].padStart(2, '0')}-${dmy[3]}`;
+
+      const ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+      if (ymd) return `${ymd[2].padStart(2, '0')}-${ymd[1]}`;
+
+      const mdyShort = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
+      if (mdyShort) return `${mdyShort[1].padStart(2, '0')}-20${mdyShort[3]}`;
+
+      const parsed = new Date(s);
+      if (!isNaN(parsed.getTime())) {
+        const m = String(parsed.getMonth() + 1).padStart(2, '0');
+        return `${m}-${parsed.getFullYear()}`;
+      }
+      return null;
+    }
+
+    function validateInvoiceRows(extracted) {
+      const { format, headerLine, headers, rows } = extracted;
+      const errors = [];
+      const warnings = [];
+      const rowFlags = {};
+
+      const idx = (name) => headers.findIndex((h) => h.toLowerCase() === name.toLowerCase());
+
+      const isTally = format === 'Tally';
+      const colDate = idx(isTally ? 'Date' : 'Invoice Date');
+      const colInvNo = idx(isTally ? 'Voucher No.' : 'Invoice Number');
+      const colStatus = idx('Invoice Status');
+      const colPos = idx('Place of Supply');
+      const colPosFull = idx('Place of Supply(With State Code)');
+      const colGstTreat = idx('GST Treatment');
+      const colGstin = idx(isTally ? 'GSTIN/UIN' : 'GST Identification Number');
+      const colSubTotal = idx(isTally ? 'Sales' : 'SubTotal');
+      const colValue = idx('Value');
+      const colCgst = idx(isTally ? 'Cgst' : 'CGST');
+      const colSgst = idx(isTally ? 'Sgst' : 'SGST');
+      const colIgst = idx('IGST');
+      const colRoundOff = idx('Round Off');
+      const colTotal = idx(isTally ? 'Gross Total' : 'Total Amount');
+
+      const seenInvoices = new Set();
+      const seqNumbers = [];
+      const periods = new Set();
+      const detectedSlabs = new Set();
+      const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+      const validSlabs = [0, 5, 12, 18, 28];
+
+      let sumTaxable = 0;
+      let sumTax = 0;
+      let sumTotal = 0;
+
+      rows.forEach((row, i) => {
+        const lineNum = headerLine + i + 1;
+        const flagRow = (type) => {
+          if (rowFlags[i] !== 'error') rowFlags[i] = type;
+        };
+
+        const invNo = String(row[colInvNo] || '').trim();
+        const invDate = String(row[colDate] || '').trim();
+        const invStatus = colStatus !== -1 ? String(row[colStatus] || '').trim() : 'Closed';
+        const pos = colPos !== -1 ? String(row[colPos] || '').trim() : '';
+        const posFull = colPosFull !== -1 ? String(row[colPosFull] || '').trim() : '';
+        const gstTreat = colGstTreat !== -1 ? String(row[colGstTreat] || '').trim() : '';
+        const gstin = colGstin !== -1 ? String(row[colGstin] || '').trim().toUpperCase() : '';
+
+        const sub = colSubTotal !== -1 && String(row[colSubTotal] || '').trim() !== ''
+          ? parseAmount(row[colSubTotal])
+          : (colValue !== -1 ? parseAmount(row[colValue]) : NaN);
+        const cgst = parseAmount(row[colCgst], true);
+        const sgst = parseAmount(row[colSgst], true);
+        const igst = colIgst !== -1 ? parseAmount(row[colIgst], true) : 0;
+        const roundOff = colRoundOff !== -1 ? parseAmount(row[colRoundOff], true) : 0;
+        const total = parseAmount(row[colTotal]);
+
+        // 1. Duplicate & serial sequence extraction
+        if (!invNo) {
+          errors.push(`Line ${lineNum}: Missing ${isTally ? 'Voucher No.' : 'Invoice Number'}.`);
+          flagRow('error');
+        } else if (seenInvoices.has(invNo)) {
+          errors.push(`Line ${lineNum} (${invNo}): Duplicate invoice number.`);
+          flagRow('error');
+        } else {
+          seenInvoices.add(invNo);
+          const slashMatch = invNo.match(/\/(\d+)\//);
+          const endMatch = invNo.match(/(\d+)$/);
+          if (slashMatch) seqNumbers.push(parseInt(slashMatch[1], 10));
+          else if (endMatch) seqNumbers.push(parseInt(endMatch[1], 10));
+        }
+
+        // 2. Date & single tax-period check
+        const period = parseMonthYear(invDate);
+        if (period) {
+          periods.add(period);
+        } else {
+          errors.push(`Line ${lineNum} (${invNo}): Invalid Date format "${invDate}".`);
+          flagRow('error');
+        }
+
+        // 3. Status check
+        if (invStatus && invStatus.toLowerCase() !== 'closed') {
+          warnings.push(`Line ${lineNum} (${invNo}): Status is "${invStatus}" (not Closed).`);
+          flagRow('warn');
+        }
+
+        // 4. GSTIN & B2B/B2C check
+        if (isTally) {
+          if (gstin && !gstinRegex.test(gstin)) {
+            errors.push(`Line ${lineNum} (${invNo}): Invalid 15-character GSTIN/UIN "${gstin}".`);
+            flagRow('error');
+          }
+        } else {
+          if (gstTreat === 'business_gst') {
+            if (!gstin) {
+              errors.push(`Line ${lineNum} (${invNo}): Missing GSTIN for business_gst (B2B) customer.`);
+              flagRow('error');
+            } else if (!gstinRegex.test(gstin)) {
+              errors.push(`Line ${lineNum} (${invNo}): Invalid 15-character GSTIN "${gstin}".`);
+              flagRow('error');
+            }
+          } else if (gstTreat === 'consumer' && gstin) {
+            warnings.push(`Line ${lineNum} (${invNo}): Consumer (B2C) row has a GSTIN entered.`);
+            flagRow('warn');
+          }
+        }
+
+        // 5. State code alignment (Zoho)
+        if (pos === 'TN' && posFull && !posFull.startsWith('33-')) {
+          errors.push(`Line ${lineNum} (${invNo}): Place of Supply "TN" does not match "${posFull}".`);
+          flagRow('error');
+        }
+
+        // 6. Tax arithmetic & multi-slab check (0%, 5%, 12%, 18%, 28% + Tally Round Off)
+        if ([sub, total].some((n) => isNaN(n))) {
+          errors.push(`Line ${lineNum} (${invNo}): Non-numeric Taxable Value or Total Amount.`);
+          flagRow('error');
+        } else {
+          const rowTax = cgst + sgst + igst;
+          sumTaxable += sub;
+          sumTax += rowTax;
+          sumTotal += total;
+
+          if (Math.abs(cgst - sgst) > 0.01) {
+            errors.push(`Line ${lineNum} (${invNo}): CGST (₹${cgst}) and SGST (₹${sgst}) do not match.`);
+            flagRow('error');
+          }
+
+          if (sub > 0) {
+            const matchedSlab = validSlabs.find(
+              (slab) => Math.abs(rowTax - +(sub * (slab / 100)).toFixed(2)) <= 0.05
+            );
+            if (matchedSlab !== undefined) {
+              detectedSlabs.add(`${matchedSlab}%`);
+            } else {
+              const effectivePct = ((rowTax / sub) * 100).toFixed(2);
+              warnings.push(`Line ${lineNum} (${invNo}): Effective GST rate (${effectivePct}%) differs from standard slabs (0%, 5%, 12%, 18%, 28%).`);
+              flagRow('warn');
+            }
+          }
+
+          const expectedPlusRound = +(sub + rowTax + roundOff).toFixed(2);
+          const expectedMinusRound = +(sub + rowTax - roundOff).toFixed(2);
+          if (Math.abs(expectedPlusRound - total) > 0.05 && Math.abs(expectedMinusRound - total) > 0.05) {
+            errors.push(`Line ${lineNum} (${invNo}): Taxable + Tax + Round Off (₹${expectedPlusRound.toFixed(2)}) ≠ Total (₹${total.toFixed(2)}).`);
+            flagRow('error');
+          }
+        }
+      });
+
+      // 7. Multi-month check
+      if (periods.size > 1) {
+        warnings.push(`Multiple filing periods detected: ${Array.from(periods).join(', ')}.`);
+      }
+
+      // 8. Sequence gap check
+      if (seqNumbers.length > 1) {
+        const sorted = [...seqNumbers].sort((a, b) => a - b);
+        for (let i = 1; i < sorted.length; i++) {
+          if (sorted[i] - sorted[i - 1] > 1) {
+            warnings.push(`Invoice sequence gap detected between ${sorted[i - 1]} and ${sorted[i]}.`);
+          }
+        }
+      }
+
+      return {
+        format,
+        errors,
+        warnings,
+        rowFlags,
+        stats: {
+          count: rows.length,
+          slabs: detectedSlabs.size > 0 ? Array.from(detectedSlabs).join(', ') : 'N/A',
+          taxable: sumTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          tax: sumTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          total: sumTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        }
+      };
+    }
+
+    function renderValidationBanner(report) {
+      validationBanner.classList.remove('hidden', 'pass', 'warn', 'error');
+      validationList.innerHTML = '';
+
+      if (report.stats) {
+        validationStats.textContent = `[${report.format}] Slabs: ${report.stats.slabs} | Taxable: ₹${report.stats.taxable} | GST: ₹${report.stats.tax} | Total: ₹${report.stats.total}`;
+      } else {
+        validationStats.textContent = '';
+      }
+
+      if (report.errors.length > 0) {
+        validationBanner.classList.add('error');
+        validationHeadline.textContent = `✖ ${report.errors.length} Error(s) Found — Fix File Before Uploading`;
+        report.errors.forEach((msg) => {
+          const li = document.createElement('li');
+          li.textContent = msg;
+          validationList.appendChild(li);
+        });
+        report.warnings.forEach((msg) => {
+          const li = document.createElement('li');
+          li.textContent = `[Warning] ${msg}`;
+          validationList.appendChild(li);
+        });
+
+        confirmCheck.checked = false;
+        confirmCheck.disabled = true;
+        uploadBtn.disabled = true;
+        confirmLabel.textContent = 'Resolve the validation errors above to enable upload.';
+      } else if (report.warnings.length > 0) {
+        validationBanner.classList.add('warn');
+        validationHeadline.textContent = `⚠ Passed with ${report.warnings.length} Warning(s)`;
+        report.warnings.forEach((msg) => {
+          const li = document.createElement('li');
+          li.textContent = msg;
+          validationList.appendChild(li);
+        });
+
+        confirmCheck.disabled = false;
+        confirmLabel.textContent = 'I have reviewed the warnings and data above and confirm it is ready to upload.';
+      } else {
+        validationBanner.classList.add('pass');
+        validationHeadline.textContent = `✔ All GST Validations Passed (${report.stats.count} ${report.format} invoices verified)`;
+        confirmCheck.disabled = false;
+        confirmLabel.textContent = 'I have reviewed the data above and confirm it is ready to upload.';
+      }
+    }
+
+    function renderTable(extracted, rowFlags = {}) {
       previewHead.innerHTML = '';
       previewBody.innerHTML = '';
 
-      // Header row
       const trHead = document.createElement('tr');
-      data[0].forEach((header) => {
+      extracted.headers.forEach((header) => {
         const th = document.createElement('th');
-        th.textContent = header.trim();
+        th.textContent = header;
         trHead.appendChild(th);
       });
       previewHead.appendChild(trHead);
 
-      // Data rows
-      const rows = data.slice(1);
-      rowCount.textContent = rows.length;
+      rowCount.textContent = extracted.rows.length;
 
-      rows.forEach((row) => {
+      extracted.rows.forEach((row, i) => {
         const tr = document.createElement('tr');
-        row.forEach((cell) => {
+        if (rowFlags[i] === 'error') tr.classList.add('row-error');
+        else if (rowFlags[i] === 'warn') tr.classList.add('row-warn');
+
+        extracted.headers.forEach((_, colIdx) => {
           const td = document.createElement('td');
-          td.textContent = cell;
+          td.textContent = row[colIdx] ?? '';
           tr.appendChild(td);
         });
         previewBody.appendChild(tr);
       });
     }
 
-    // Toggle upload button based on confirmation checkbox
     confirmCheck.addEventListener('change', (e) => {
       uploadBtn.disabled = !e.target.checked;
     });
@@ -397,34 +795,36 @@
     function resetPreview() {
       toggleFullscreen(true);
       fileInput.value = '';
+      normalizedCsvBlob = null;
       reviewSection.classList.add('hidden');
+      validationBanner.classList.add('hidden');
+      validationList.innerHTML = '';
       previewHead.innerHTML = '';
       previewBody.innerHTML = '';
       confirmCheck.checked = false;
+      confirmCheck.disabled = false;
+      confirmLabel.textContent = 'I have reviewed the data above and confirm it is ready to upload.';
       uploadBtn.disabled = true;
     }
 
     async function uploadCSV() {
-      if (!fileInput.files.length) {
-        statusEl.textContent = 'Please select a CSV file first.';
+      if (!fileInput.files.length || !normalizedCsvBlob) {
+        statusEl.textContent = 'Please select a valid CSV or Excel file first.';
         statusEl.style.color = '#dc2626';
         return;
       }
-	  
-	  const bucketName = getTargetBucket();
+
+      const bucketName = getTargetBucket();
       if (!bucketName) {
         statusEl.textContent = 'Upload failed: Invalid or missing userId in sessionStorage.';
         statusEl.style.color = '#dc2626';
         return;
       }
 
-      const file = fileInput.files[0];
-
       uploadBtn.disabled = true;
-      statusEl.textContent = 'Uploading...';
+      statusEl.textContent = `Uploading to ${bucketName}...`;
       statusEl.style.color = '#374151';
 
-      // Format filename as ddmmyyyy-HHMMSS.csv strictly in IST
       const now = new Date();
       const istParts = new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Asia/Kolkata',
@@ -443,9 +843,10 @@
 
       const fileName = `${dateStr}-${timeStr}.csv`;
 
+      // Uploads the clean normalized CSV so Supabase Storage, admin.html, and Python scripts always receive valid .csv
       const { data, error } = await supabaseClient.storage
         .from(bucketName)
-        .upload(fileName, file, {
+        .upload(fileName, normalizedCsvBlob, {
           contentType: 'text/csv',
           upsert: false
         });
@@ -455,7 +856,7 @@
         statusEl.style.color = '#dc2626';
         uploadBtn.disabled = false;
       } else {
-        statusEl.textContent = `Success! Uploaded as ${data.path}`;
+        statusEl.textContent = `Success! Uploaded to ${bucketName} as ${data.path}`;
         statusEl.style.color = '#059669';
         resetPreview();
       }
