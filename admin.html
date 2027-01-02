@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Admin Dashboard - Uploaded CSVs</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.7.2/papaparse.min.js" integrity="sha512-oqBQzsLzIPxIrktDnmlVCa6HDaKx1Yh9ep9ZB0BAAIjIV7+zeeFi1iXE4GmfPZ5v854xlHlN74cBfJdAuxSj+Q==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <style>
     body {
       font-family: system-ui, -apple-system, sans-serif;
-      max-width: 820px;
-      margin: 50px auto;
+      max-width: 960px;
+      margin: 40px auto;
       padding: 20px;
       background: #f9fafb;
       color: #111827;
@@ -41,6 +42,7 @@
       font-size: 13px;
       text-decoration: none;
       display: inline-block;
+      font-weight: 500;
     }
     .btn-secondary {
       background: #e5e7eb;
@@ -62,6 +64,13 @@
     }
     .btn-download:hover {
       background: #1d4ed8;
+    }
+    .btn-gstr {
+      background: #10b981;
+      color: white;
+    }
+    .btn-gstr:hover {
+      background: #059669;
     }
 
     /* Filter Tabs */
@@ -114,17 +123,112 @@
     }
     th, td {
       text-align: left;
-      padding: 12px;
+      padding: 10px 12px;
       border-bottom: 1px solid #e5e7eb;
-      font-size: 14px;
+      font-size: 13.5px;
     }
     th {
       background: #f3f4f6;
       font-weight: 600;
+      color: #374151;
+    }
+    .num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
     }
     #status {
       font-size: 14px;
       color: #4b5563;
+    }
+    .action-cell {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* GSTR-1 Modal Styles */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(17, 24, 39, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+      padding: 20px;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+    .modal-box {
+      background: white;
+      width: 100%;
+      max-width: 960px;
+      max-height: 90vh;
+      border-radius: 12px;
+      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.15);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-header {
+      padding: 16px 24px;
+      border-bottom: 1px solid #e5e7eb;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #f8fafc;
+    }
+    .modal-header h3 {
+      margin: 0;
+      font-size: 18px;
+    }
+    .modal-body {
+      padding: 20px 24px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+    .summary-cards {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    @media (max-width: 700px) {
+      .summary-cards {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+    .stat-card {
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .stat-label {
+      font-size: 12px;
+      color: #6b7280;
+      margin-bottom: 4px;
+    }
+    .stat-value {
+      font-size: 17px;
+      font-weight: 700;
+      color: #111827;
+    }
+    .gstr-section h4 {
+      margin: 0 0 8px 0;
+      font-size: 15px;
+      color: #1f2937;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .empty-note {
+      font-size: 13px;
+      color: #6b7280;
+      font-style: italic;
+      margin: 4px 0;
     }
   </style>
 </head>
@@ -145,6 +249,7 @@
         <span style="font-size: 13px; color: #6b7280;">Logged in as: <strong>admin</strong></span>
       </div>
       <div class="nav-group">
+        <!--<a href="invoice-entry.html" class="btn btn-secondary">Manual Entry</a>-->
         <a href="upload.html" class="btn btn-secondary">Upload Page</a>
         <button class="btn btn-logout" onclick="logout()">Logout</button>
       </div>
@@ -163,14 +268,32 @@
       <thead>
         <tr>
           <th>File Name</th>
-          <th>Client</th>
+          <th>Bucket</th>
           <th>Uploaded (IST)</th>
           <th>Size</th>
-          <th>Action</th>
+          <th>Actions</th>
         </tr>
       </thead>
       <tbody id="filesBody"></tbody>
     </table>
+  </div>
+
+  <!-- GSTR-1 Summary Modal -->
+  <div id="gstrModal" class="modal-backdrop" onclick="if(event.target === this) closeGstrModal()">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h3 id="gstrModalTitle">GSTR-1 Filing Summary</h3>
+          <span id="gstrModalSubtitle" style="font-size: 12.5px; color: #6b7280;"></span>
+        </div>
+        <div style="display: flex; gap: 8px;">
+          <button class="btn btn-download" id="exportGstrBtn" onclick="exportGstrCsv()">Export Summary CSV</button>
+          <button class="btn btn-secondary" onclick="closeGstrModal()">✕ Close</button>
+        </div>
+      </div>
+
+      <div class="modal-body" id="gstrModalBody"></div>
+    </div>
   </div>
 
   <script>
@@ -182,6 +305,17 @@
 
     let allFilesCache = [];
     let currentFilter = 'ALL';
+    let lastGeneratedReport = null;
+
+    const STATE_MAP = {
+      '33': '33-Tamil Nadu',
+      '29': '29-Karnataka',
+      '32': '32-Kerala',
+      '36': '36-Telangana',
+      '37': '37-Andhra Pradesh',
+      '27': '27-Maharashtra',
+      '07': '07-Delhi'
+    };
 
     function logout() {
       sessionStorage.removeItem('loggedInUser');
@@ -209,6 +343,19 @@
       const sizes = ['B', 'KB', 'MB'];
       const i = Math.floor(Math.log(bytes) / Math.log(k));
       return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+    }
+
+    function formatINR(num) {
+      return '₹' + Number(num || 0).toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+    }
+
+    function parseAmount(val) {
+      if (val === undefined || val === null || String(val).trim() === '') return 0;
+      const n = parseFloat(String(val).replace(/,/g, '').trim());
+      return isNaN(n) ? 0 : n;
     }
 
     function setFilter(bucket) {
@@ -250,7 +397,8 @@
           <td><span class="badge ${badgeClass}">${file.bucketName}</span></td>
           <td>${formatIST(file.created_at)}</td>
           <td>${formatBytes(file.metadata?.size)}</td>
-          <td>
+          <td class="action-cell">
+            <button class="btn btn-gstr" onclick="generateGstrSummary('${file.bucketName}', '${file.name}', this)">GSTR-1 Summary</button>
             <button class="btn btn-download" onclick="downloadFile('${file.bucketName}', '${file.name}')">Download</button>
           </td>
         `;
@@ -292,11 +440,9 @@
         }
       });
 
-      // Sort combined list newest first
       combined.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
       allFilesCache = combined;
 
-      // Update tab counters
       document.getElementById('count-ALL').textContent = combined.length;
       BUCKETS.forEach((bucketName) => {
         const count = combined.filter((f) => f.bucketName === bucketName).length;
@@ -327,7 +473,416 @@
       URL.revokeObjectURL(url);
     }
 
-    // Load file list on page open
+    // Parse either Tally Sales Register or Zoho Books CSV into uniform invoice objects
+    function normalizeCsvRows(csvText) {
+      const raw = Papa.parse(csvText, { skipEmptyLines: true }).data;
+      if (!raw || raw.length === 0) return [];
+
+      // 1. Check for Tally Sales Register header row
+      const tallyHeaderIdx = raw.findIndex((row) => {
+        const lower = row.map((c) => String(c || '').trim().toLowerCase());
+        return lower.includes('date') && lower.includes('voucher no.') && lower.includes('gross total');
+      });
+
+      if (tallyHeaderIdx !== -1) {
+        const headers = raw[tallyHeaderIdx].map((h) => String(h || '').trim());
+        const getVal = (row, name) => {
+          const idx = headers.findIndex((h) => h.toLowerCase() === name.toLowerCase());
+          return idx !== -1 ? String(row[idx] || '').trim() : '';
+        };
+
+        return raw.slice(tallyHeaderIdx + 1)
+          .filter((row) => {
+            const part = getVal(row, 'Particulars').toLowerCase();
+            const vch = getVal(row, 'Voucher No.');
+            return part !== 'grand total' && (vch !== '' || part !== '');
+          })
+          .map((row) => {
+            const gstin = getVal(row, 'GSTIN/UIN').toUpperCase();
+            const statePrefix = gstin.slice(0, 2);
+            const pos = STATE_MAP[statePrefix] || '33-Tamil Nadu';
+            const sales = parseAmount(getVal(row, 'Sales') || getVal(row, 'Value'));
+
+            return {
+              invNo: getVal(row, 'Voucher No.'),
+              status: 'Closed',
+              customer: getVal(row, 'Particulars'),
+              pos,
+              treatment: gstin ? 'business_gst' : 'consumer',
+              gstin,
+              sub: sales,
+              cgst: parseAmount(getVal(row, 'Cgst')),
+              sgst: parseAmount(getVal(row, 'Sgst')),
+              igst: parseAmount(getVal(row, 'Igst')),
+              total: parseAmount(getVal(row, 'Gross Total'))
+            };
+          });
+      }
+
+      // 2. Otherwise parse as Zoho Books CSV
+      const zohoHeaderIdx = raw.findIndex((row) => {
+        const lower = row.map((c) => String(c || '').trim().toLowerCase());
+        return lower.includes('invoice date') && lower.includes('invoice number');
+      });
+
+      if (zohoHeaderIdx !== -1) {
+        const headers = raw[zohoHeaderIdx].map((h) => String(h || '').trim());
+        const getVal = (row, name) => {
+          const idx = headers.findIndex((h) => h.toLowerCase() === name.toLowerCase());
+          return idx !== -1 ? String(row[idx] || '').trim() : '';
+        };
+
+        return raw.slice(zohoHeaderIdx + 1).map((row) => ({
+          invNo: getVal(row, 'Invoice Number'),
+          status: getVal(row, 'Invoice Status') || 'Closed',
+          customer: getVal(row, 'Customer Name'),
+          pos: getVal(row, 'Place of Supply(With State Code)') || getVal(row, 'Place of Supply') || '33-Tamil Nadu',
+          treatment: (getVal(row, 'GST Treatment') || 'consumer').toLowerCase(),
+          gstin: getVal(row, 'GST Identification Number').toUpperCase(),
+          sub: parseAmount(getVal(row, 'SubTotal')),
+          cgst: parseAmount(getVal(row, 'CGST')),
+          sgst: parseAmount(getVal(row, 'SGST')),
+          igst: parseAmount(getVal(row, 'IGST')),
+          total: parseAmount(getVal(row, 'Total Amount'))
+        }));
+      }
+
+      return [];
+    }
+
+    async function generateGstrSummary(bucketName, fileName, btnEl) {
+      const originalText = btnEl.textContent;
+      btnEl.disabled = true;
+      btnEl.textContent = 'Generating...';
+
+      try {
+        const { data, error } = await supabaseClient.storage
+          .from(bucketName)
+          .download(fileName);
+
+        if (error) throw error;
+
+        const csvText = await data.text();
+        const normalizedRows = normalizeCsvRows(csvText);
+
+        if (normalizedRows.length === 0) {
+          throw new Error('Could not find valid invoice rows in this CSV file.');
+        }
+
+        const report = buildGstr1Report(normalizedRows, fileName, bucketName);
+        lastGeneratedReport = report;
+        renderGstrModal(report);
+      } catch (err) {
+        alert(`Could not generate GSTR-1 summary: ${err.message}`);
+      } finally {
+        btnEl.disabled = false;
+        btnEl.textContent = originalText;
+      }
+    }
+
+    function buildGstr1Report(rows, fileName, bucketName) {
+      const b2bMap = new Map();
+      const b2csMap = new Map();
+      const validSlabs = [0, 5, 12, 18, 28];
+
+      let totalTaxable = 0;
+      let totalCgst = 0;
+      let totalSgst = 0;
+      let totalIgst = 0;
+      let grandTotal = 0;
+
+      const invoiceEntries = [];
+      let cancelledCount = 0;
+
+      rows.forEach((row) => {
+        const { invNo, status, customer, pos, treatment, gstin, sub, cgst, sgst, igst, total } = row;
+        const rowTax = cgst + sgst + igst;
+
+        if (invNo) {
+          const slashMatch = invNo.match(/\/(\d+)\//);
+          const endMatch = invNo.match(/(\d+)$/);
+          const seq = slashMatch ? parseInt(slashMatch[1], 10) : (endMatch ? parseInt(endMatch[1], 10) : 0);
+          invoiceEntries.push({ invNo, seq });
+        }
+
+        if (status.toLowerCase() === 'void' || status.toLowerCase() === 'cancelled') {
+          cancelledCount++;
+          return;
+        }
+
+        let rate = 0;
+        if (sub > 0 && rowTax > 0) {
+          const rawPct = (rowTax / sub) * 100;
+          rate = validSlabs.reduce((prev, curr) =>
+            Math.abs(curr - rawPct) < Math.abs(prev - rawPct) ? curr : prev
+          );
+        }
+
+        totalTaxable += sub;
+        totalCgst += cgst;
+        totalSgst += sgst;
+        totalIgst += igst;
+        grandTotal += total;
+
+        if (treatment === 'business_gst' && gstin) {
+          const key = `${gstin}|${pos}|${rate}`;
+          if (!b2bMap.has(key)) {
+            b2bMap.set(key, {
+              gstin,
+              customer,
+              pos,
+              rate,
+              invCount: 0,
+              taxable: 0,
+              cgst: 0,
+              sgst: 0,
+              igst: 0,
+              total: 0
+            });
+          }
+          const entry = b2bMap.get(key);
+          entry.invCount += 1;
+          entry.taxable += sub;
+          entry.cgst += cgst;
+          entry.sgst += sgst;
+          entry.igst += igst;
+          entry.total += total;
+        } else {
+          const key = `${pos}|${rate}`;
+          if (!b2csMap.has(key)) {
+            b2csMap.set(key, {
+              pos,
+              rate,
+              invCount: 0,
+              taxable: 0,
+              cgst: 0,
+              sgst: 0,
+              igst: 0,
+              total: 0
+            });
+          }
+          const entry = b2csMap.get(key);
+          entry.invCount += 1;
+          entry.taxable += sub;
+          entry.cgst += cgst;
+          entry.sgst += sgst;
+          entry.igst += igst;
+          entry.total += total;
+        }
+      });
+
+      invoiceEntries.sort((a, b) => a.seq - b.seq);
+      const fromSerial = invoiceEntries.length > 0 ? invoiceEntries[0].invNo : '-';
+      const toSerial = invoiceEntries.length > 0 ? invoiceEntries[invoiceEntries.length - 1].invNo : '-';
+
+      return {
+        fileName,
+        bucketName,
+        totals: {
+          invoices: invoiceEntries.length,
+          taxable: totalTaxable,
+          gst: totalCgst + totalSgst + totalIgst,
+          cgst: totalCgst,
+          sgst: totalSgst,
+          igst: totalIgst,
+          grandTotal
+        },
+        table4: Array.from(b2bMap.values()),
+        table7: Array.from(b2csMap.values()),
+        table13: {
+          nature: 'Invoices for outward supply',
+          fromSerial,
+          toSerial,
+          totalIssued: invoiceEntries.length,
+          cancelled: cancelledCount,
+          netIssued: invoiceEntries.length - cancelledCount
+        }
+      };
+    }
+
+    function renderGstrModal(report) {
+      document.getElementById('gstrModalTitle').textContent = `GSTR-1 Ready Summary — ${report.fileName}`;
+      document.getElementById('gstrModalSubtitle').textContent =
+        `Bucket: ${report.bucketName} | Active Invoices: ${report.table13.netIssued} | Cancelled: ${report.table13.cancelled}`;
+
+      const body = document.getElementById('gstrModalBody');
+
+      const table4Html = report.table4.length === 0
+        ? `<p class="empty-note">No B2B (business_gst) invoices found in this file.</p>`
+        : `
+          <table>
+            <thead>
+              <tr>
+                <th>Recipient GSTIN</th>
+                <th>Customer Name</th>
+                <th>Place of Supply</th>
+                <th class="num">Rate</th>
+                <th class="num">Invoices</th>
+                <th class="num">Taxable Value</th>
+                <th class="num">CGST</th>
+                <th class="num">SGST</th>
+                <th class="num">IGST</th>
+                <th class="num">Invoice Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${report.table4.map((r) => `
+                <tr>
+                  <td><strong>${r.gstin}</strong></td>
+                  <td>${r.customer}</td>
+                  <td>${r.pos}</td>
+                  <td class="num">${r.rate}%</td>
+                  <td class="num">${r.invCount}</td>
+                  <td class="num">${formatINR(r.taxable)}</td>
+                  <td class="num">${formatINR(r.cgst)}</td>
+                  <td class="num">${formatINR(r.sgst)}</td>
+                  <td class="num">${formatINR(r.igst)}</td>
+                  <td class="num"><strong>${formatINR(r.total)}</strong></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+
+      const table7Html = report.table7.length === 0
+        ? `<p class="empty-note">No B2CS (consumer) invoices found in this file.</p>`
+        : `
+          <table>
+            <thead>
+              <tr>
+                <th>Place of Supply</th>
+                <th class="num">GST Rate</th>
+                <th class="num">Invoices</th>
+                <th class="num">Taxable Value</th>
+                <th class="num">CGST</th>
+                <th class="num">SGST</th>
+                <th class="num">IGST</th>
+                <th class="num">Total Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${report.table7.map((r) => `
+                <tr>
+                  <td><strong>${r.pos}</strong></td>
+                  <td class="num">${r.rate}%</td>
+                  <td class="num">${r.invCount}</td>
+                  <td class="num">${formatINR(r.taxable)}</td>
+                  <td class="num">${formatINR(r.cgst)}</td>
+                  <td class="num">${formatINR(r.sgst)}</td>
+                  <td class="num">${formatINR(r.igst)}</td>
+                  <td class="num"><strong>${formatINR(r.total)}</strong></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+
+      body.innerHTML = `
+        <div class="summary-cards">
+          <div class="stat-card">
+            <div class="stat-label">Total Taxable Value</div>
+            <div class="stat-value">${formatINR(report.totals.taxable)}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Total CGST + SGST</div>
+            <div class="stat-value">${formatINR(report.totals.cgst + report.totals.sgst)}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Total IGST</div>
+            <div class="stat-value">${formatINR(report.totals.igst)}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Grand Invoice Total</div>
+            <div class="stat-value" style="color: #059669;">${formatINR(report.totals.grandTotal)}</div>
+          </div>
+        </div>
+
+        <div class="gstr-section">
+          <h4>Table 4 — B2B (Registered Recipients Summary)</h4>
+          ${table4Html}
+        </div>
+
+        <div class="gstr-section">
+          <h4>Table 7 — B2CS (Business to Consumer Summary)</h4>
+          ${table7Html}
+        </div>
+
+        <div class="gstr-section">
+          <h4>Table 13 — Documents Issued Summary</h4>
+          <table>
+            <thead>
+              <tr>
+                <th>Nature of Document</th>
+                <th>Sr. No. From</th>
+                <th>Sr. No. To</th>
+                <th class="num">Total Number</th>
+                <th class="num">Cancelled</th>
+                <th class="num">Net Issued</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>${report.table13.nature}</strong></td>
+                <td>${report.table13.fromSerial}</td>
+                <td>${report.table13.toSerial}</td>
+                <td class="num">${report.table13.totalIssued}</td>
+                <td class="num">${report.table13.cancelled}</td>
+                <td class="num"><strong>${report.table13.netIssued}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+
+      document.getElementById('gstrModal').classList.add('open');
+    }
+
+    function closeGstrModal() {
+      document.getElementById('gstrModal').classList.remove('open');
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeGstrModal();
+    });
+
+    function exportGstrCsv() {
+      if (!lastGeneratedReport) return;
+      const r = lastGeneratedReport;
+      const lines = [];
+
+      lines.push(['GSTR-1 SUMMARY REPORT', r.fileName, r.bucketName]);
+      lines.push([]);
+
+      lines.push(['TABLE 4 - B2B SUMMARY']);
+      lines.push(['Recipient GSTIN', 'Customer Name', 'Place of Supply', 'GST Rate (%)', 'Invoices', 'Taxable Value', 'CGST', 'SGST', 'IGST', 'Total Value']);
+      r.table4.forEach((row) => {
+        lines.push([row.gstin, row.customer, row.pos, row.rate, row.invCount, row.taxable.toFixed(2), row.cgst.toFixed(2), row.sgst.toFixed(2), row.igst.toFixed(2), row.total.toFixed(2)]);
+      });
+      lines.push([]);
+
+      lines.push(['TABLE 7 - B2CS SUMMARY']);
+      lines.push(['Place of Supply', 'GST Rate (%)', 'Invoices', 'Taxable Value', 'CGST', 'SGST', 'IGST', 'Total Value']);
+      r.table7.forEach((row) => {
+        lines.push([row.pos, row.rate, row.invCount, row.taxable.toFixed(2), row.cgst.toFixed(2), row.sgst.toFixed(2), row.igst.toFixed(2), row.total.toFixed(2)]);
+      });
+      lines.push([]);
+
+      lines.push(['TABLE 13 - DOCUMENTS ISSUED']);
+      lines.push(['Nature of Document', 'Sr. No. From', 'Sr. No. To', 'Total Number', 'Cancelled', 'Net Issued']);
+      lines.push([r.table13.nature, r.table13.fromSerial, r.table13.toSerial, r.table13.totalIssued, r.table13.cancelled, r.table13.netIssued]);
+
+      const csvContent = Papa.unparse(lines);
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `GSTR1_Summary_${r.fileName}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
     loadFiles();
   </script>
 </body>
